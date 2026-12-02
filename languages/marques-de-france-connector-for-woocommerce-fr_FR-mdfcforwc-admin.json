@@ -135,6 +135,83 @@
       "Refunded": [
         "Remboursé"
       ],
+      "sale status\u0004Confirmed": [
+        "Confirmée"
+      ],
+      "sale status\u0004Cancelled": [
+        "Annulée"
+      ],
+      "sale status\u0004Refunded": [
+        "Remboursée"
+      ],
+      "Not published": [
+        "Non publié"
+      ],
+      "Virtual product": [
+        "Produit virtuel"
+      ],
+      "No price": [
+        "Sans prix"
+      ],
+      "No variation available": [
+        "Aucune variante disponible"
+      ],
+      "feed column\u0004Sending": [
+        "Envoi"
+      ],
+      "product feed\u0004Sent": [
+        "Envoyé"
+      ],
+      "product feed\u0004Not sent": [
+        "Non envoyé"
+      ],
+      "%d product selected": [
+        "%d produit sélectionné",
+        "%d produits sélectionnés"
+      ],
+      "%1$d of %2$d variation sent": [
+        "%1$d variante sur %2$d envoyée",
+        "%1$d variantes sur %2$d envoyées"
+      ],
+      "Your changes are not saved. Leave without saving?": [
+        "Vos modifications ne sont pas enregistrées. Quitter sans enregistrer ?"
+      ],
+      "Unable to load the products. Please try again.": [
+        "Impossible de charger les produits. Veuillez réessayer."
+      ],
+      "The selection could not be saved. Check your connection and try again.": [
+        "La sélection n’a pas pu être enregistrée. Vérifiez votre connexion et réessayez."
+      ],
+      "All %d products are selected.": [
+        "Les %d produits sont sélectionnés."
+      ],
+      "Unselect all %d products": [
+        "Désélectionner les %d produits"
+      ],
+      "Select all %d products": [
+        "Sélectionner les %d produits"
+      ],
+      "Select all products on this page": [
+        "Sélectionner tous les produits de cette page"
+      ],
+      "Discard changes": [
+        "Annuler les modifications"
+      ],
+      "Saving…": [
+        "Enregistrement…"
+      ],
+      "Selection saved: %d product in the feed.": [
+        "Sélection enregistrée : %d produit dans le flux.",
+        "Sélection enregistrée : %d produits dans le flux."
+      ],
+      "The %d product on this page is selected.": [
+        "Le produit de cette page est sélectionné.",
+        "Les %d produits de cette page sont sélectionnés."
+      ],
+      "%d unsaved change": [
+        "%d modification non enregistrée",
+        "%d modifications non enregistrées"
+      ],
       "Pending": [
         "En attente"
       ],
@@ -436,8 +513,8 @@
       "Only select products manufactured in France. These are the products that will appear in the Marques de France guide.": [
         "Sélectionnez uniquement les produits fabriqués en France. Ce sont les produits qui apparaîtront dans le guide Marques de France."
       ],
-      "Out-of-stock, inactive, or products missing a price, image, or brand are automatically excluded from the feed.": [
-        "Les produits en rupture de stock, inactifs ou sans prix, image ou marque sont automatiquement exclus du flux."
+      "Unpublished, virtual, out-of-stock products and products without a price are not sent: the Sending column gives the reason for each product.": [
+        "Les produits non publiés, virtuels, en rupture de stock ou sans prix ne sont pas envoyés : la colonne « Envoi » indique la raison pour chaque produit."
       ],
       "Product": [
         "Produit"

@@ -199,13 +199,7 @@ class MDFCFORWC_Feed {
 
 			if ( $product->is_type( 'variable' ) ) {
 				// Collect all in-stock purchasable variations first
-				$valid_variations = [];
-				foreach ( $product->get_children() as $vid ) {
-					$variation = wc_get_product( $vid );
-					if ( $variation && $variation->is_in_stock() && $variation->is_purchasable() ) {
-						$valid_variations[] = $variation;
-					}
-				}
+				$valid_variations = self::available_variations( $product );
 
 				// Determine cheapest variant price across the group
 				$prices    = array_filter( array_map( fn( $v ) => (float) $v->get_price(), $valid_variations ) );
@@ -221,6 +215,83 @@ class MDFCFORWC_Feed {
 		}
 
 		return $items;
+	}
+
+	// ---------------------------------------------------------------------------
+	// What the feed sends
+	// ---------------------------------------------------------------------------
+
+	/**
+	 * Why the feed leaves a product out, or '' when it sends it.
+	 *
+	 * Built from the very checks the feed runs: the published products of the query,
+	 * then get_feed_products() (virtual, stock, variations in stock and purchasable),
+	 * then build_rss() (price above 0). The plugin's feed screen shows « Not sent » with
+	 * this reason, so any change to those checks must go through the helpers below.
+	 *
+	 * @param WC_Product $product    A product (not a variation).
+	 * @param array|null $variations Out: for a variable product, the variations the feed sends.
+	 * @return string '' (sent), 'not_published', 'virtual', 'out_of_stock', 'no_price' or 'no_variation'.
+	 */
+	public static function exclusion_reason( WC_Product $product, ?array &$variations = null ): string {
+		$variations = [];
+
+		if ( 'publish' !== $product->get_status() ) {
+			return 'not_published';
+		}
+
+		if ( $product->is_virtual() ) {
+			return 'virtual';
+		}
+
+		if ( ! $product->is_in_stock() ) {
+			return 'out_of_stock';
+		}
+
+		if ( $product->is_type( 'variable' ) ) {
+			$variations = array_values( array_filter(
+				self::available_variations( $product ),
+				function ( WC_Product $variation ) {
+					return self::is_feed_price( (string) $variation->get_regular_price(), (string) $variation->get_price() );
+				}
+			) );
+
+			return $variations ? '' : 'no_variation';
+		}
+
+		return self::is_feed_price( (string) $product->get_regular_price(), (string) $product->get_price() ) ? '' : 'no_price';
+	}
+
+	/**
+	 * The variations get_feed_products() turns into feed items: in stock and purchasable.
+	 *
+	 * @param WC_Product $product A variable product.
+	 * @return WC_Product_Variation[]
+	 */
+	private static function available_variations( WC_Product $product ): array {
+		$variations = [];
+		foreach ( $product->get_children() as $vid ) {
+			$variation = wc_get_product( $vid );
+			if ( $variation && $variation->is_in_stock() && $variation->is_purchasable() ) {
+				$variations[] = $variation;
+			}
+		}
+
+		return $variations;
+	}
+
+	/**
+	 * build_rss() keeps an item only when this price is above 0: the regular price, else
+	 * the current one.
+	 *
+	 * @param string $regular_price The item's regular price ('' when none).
+	 * @param string $price         The item's current price.
+	 * @return bool
+	 */
+	private static function is_feed_price( string $regular_price, string $price ): bool {
+		$effective_price = '' !== $regular_price ? (float) $regular_price : (float) $price;
+
+		return $effective_price > 0;
 	}
 
 	// ---------------------------------------------------------------------------
@@ -402,8 +473,7 @@ class MDFCFORWC_Feed {
 
 		// Filter out zero-price items before counting — Google rejects them
 		$valid_products = array_values( array_filter( $products, function( $p ) {
-			$effective_price = $p['regular_price'] !== '' ? (float) $p['regular_price'] : (float) $p['price'];
-			return $effective_price > 0;
+			return self::is_feed_price( (string) $p['regular_price'], (string) $p['price'] );
 		} ) );
 
 		$total_variants = count( $valid_products );

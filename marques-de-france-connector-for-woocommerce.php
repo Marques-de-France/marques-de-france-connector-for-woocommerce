@@ -3,7 +3,7 @@
  * Plugin Name: Marques de France
  * Plugin URI:  https://github.com/Marques-de-France/marques-de-france-connector-for-woocommerce
  * Description: Connect your WooCommerce store to the Marques de France guide. Track attributed sales, generate a product feed, and automatically sync data to the MDF platform.
- * Version:     1.6.0
+ * Version:     1.7.0
  * Author:      Marques de France
  * Author URI:  https://www.marques-de-france.fr
  * License:     GPL-2.0-or-later
@@ -26,7 +26,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // Constants
 // ---------------------------------------------------------------------------
 
-define( 'MDFCFORWC_VERSION',     '1.6.0' );
+define( 'MDFCFORWC_VERSION',     '1.7.0' );
 define( 'MDFCFORWC_DB_VERSION',  '1.6.0' );
 define( 'MDFCFORWC_PLUGIN_FILE', __FILE__ );
 define( 'MDFCFORWC_PLUGIN_DIR',  plugin_dir_path( __FILE__ ) );
@@ -65,6 +65,17 @@ function mdfcforwc_deactivate() {
 // ---------------------------------------------------------------------------
 
 add_action( 'plugins_loaded', 'mdfcforwc_init', 20 );
+
+// The plugin's PHP texts (menus, notices, order box) ship translated in /languages, but
+// WordPress only finds a plugin's translations by itself in a WordPress.org language pack,
+// and this plugin has none: without this call every PHP text showed in English. A language
+// pack, when one exists, still wins (WordPress looks in wp-content/languages first).
+add_action( 'init', 'mdfcforwc_load_textdomain' );
+
+function mdfcforwc_load_textdomain() {
+	// phpcs:ignore PluginCheck.CodeAnalysis.DiscouragedFunctions.load_plugin_textdomainFound -- No language pack on WordPress.org: the bundled translations are the only ones.
+	load_plugin_textdomain( 'marques-de-france-connector-for-woocommerce', false, dirname( plugin_basename( __FILE__ ) ) . '/languages' );
+}
 
 function mdfcforwc_init() {
 	// Defensive check — Requires Plugins header handles UI, but load order is not guaranteed.

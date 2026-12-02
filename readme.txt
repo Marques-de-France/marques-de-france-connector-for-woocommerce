@@ -3,7 +3,7 @@ Contributors: marquesdefrance
 Tags: woocommerce, sales attribution, product feed
 Requires at least: 6.5
 Tested up to: 7.1
-Stable tag: 1.6.0
+Stable tag: 1.7.0
 Requires PHP: 7.4
 Requires Plugins: woocommerce
 License: GPLv2 or later
@@ -104,6 +104,9 @@ Yes. Go to **Marques de France > Dashboard** in WP Admin. The dashboard shows th
 
 == Upgrade Notice ==
 
+= 1.7.0 =
+Recommended for all stores: the feed screen now shows which products are sent to Marques de France and why the others are not, and stays fast with large catalogues. For stores that choose their products by hand, ticking products is instant and the whole selection is saved at once with the Save button.
+
 = 1.6.0 =
 Recommended for all stores: an order is now reported to Marques de France only once it is paid, so a failed or abandoned payment no longer appears as a sale. After the update, earlier sales whose payment failed are cancelled automatically.
 
@@ -138,6 +141,18 @@ Improved partner-facing wording in admin notices and updated translations for cl
 Initial release.
 
 == Changelog ==
+
+= 1.7.0 =
+* Improvement: in the manual product selection, ticking or unticking a product no longer sends anything to the server. The changes are kept across pages and searches, counted in a bar at the bottom of the screen, and saved together in one request when you click Save, with a confirmation message. Ticking every product of a page no longer sends one request per product, which could be slow and leave some boxes unticked. Leaving with changes not saved asks for confirmation.
+* Improvement: after ticking every product of a page, a link selects all the products of the store (or of the current search) at once.
+* Improvement: the pages of the manual selection list load faster: variations are counted instead of loaded one by one.
+* Improvement: the feed screen lists every product you selected (or tagged) and shows for each whether the feed sends it to Marques de France, and if not why: not published, virtual product, out of stock, no price, or no variation available. For a product with variations, it shows how many variations are sent. The reasons come from the very checks the feed runs. Products the feed leaves out used to be hidden from this list.
+* Improvement: the feed screen loads only the products of the page shown. It used to load every selected product and its variations at each page view, which took several seconds and hundreds of MB of memory past a few thousand products, and could fail.
+* Improvement: searching products by SKU is faster: it reads WooCommerce's product lookup table, as WooCommerce's own product search does.
+* Improvement: statuses in the feed, selection and sales lists (stock, publication, sending, sale status) are plain text with a small icon (green tick, red cross, grey dash) instead of coloured badges.
+* Fix: the note above the feed list no longer says that products without an image or a brand are excluded. The feed sends them, with WooCommerce's placeholder image and your store's name as the brand.
+* Fix: the plugin's texts written on the server side (menu, notices, the Marques de France box on the order screen) now show in your WordPress language when the plugin ships it (French). They always showed in English.
+* Fix: in the sales list, each sale's status (Confirmed, Cancelled, Refunded) is now translated, in the badge and in the status filter. It showed the raw value stored in the database. In French: « Confirmée », « Annulée », « Remboursée ».
 
 = 1.6.0 =
 * Fix: an attributed order is sent to Marques de France once it is paid (Processing or Completed), no longer at checkout. An order whose payment fails or is abandoned at the payment page, for example a declined card followed by a new attempt, no longer counts as a sale nor sends a sale notification. An order paid later, such as a bank transfer or a cheque, is sent when you mark it as paid.

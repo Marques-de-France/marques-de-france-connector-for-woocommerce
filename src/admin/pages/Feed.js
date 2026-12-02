@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "@wordpress/element";
-import { __, _n, sprintf } from "@wordpress/i18n";
+import { __, _n, _x, sprintf } from "@wordpress/i18n";
 import apiFetch from "@wordpress/api-fetch";
 import {
 	Button,
@@ -10,13 +10,21 @@ import {
 } from "@wordpress/components";
 import { chevronLeft } from "@wordpress/icons";
 import LoadingState from "../components/LoadingState";
+import StatusText from "../components/StatusText";
 
 const { feedFilterMode: initialMode = "TAG" } = window.mdfcforwcAdmin || {};
 
 const PER_PAGE = 25;
 const PER_PAGE_OPTIONS = [25, 50, 100];
 
-export default function Feed() {
+// Asked before leaving the manual selection with changes not saved (also used by App.js).
+export const leaveUnsavedMessage = () =>
+	__(
+		"Your changes are not saved. Leave without saving?",
+		"marques-de-france-connector-for-woocommerce",
+	);
+
+export default function Feed({ onUnsavedChange = () => {} }) {
 	const [mode, setMode] = useState(initialMode);
 	const [products, setProducts] = useState([]);
 	const [inFeedCount, setInFeedCount] = useState(0);
@@ -45,6 +53,16 @@ export default function Feed() {
 	const [isModeModalOpen, setIsModeModalOpen] = useState(false);
 	const [isGuidanceModalOpen, setIsGuidanceModalOpen] = useState(false);
 	const [pendingMode, setPendingMode] = useState(initialMode);
+	// Manual selection: ticking a box only changes the page; « Save » sends every change
+	// in one request. known = what the server has (for each product read so far),
+	// changes = the boxes whose state differs from it.
+	const [known, setKnown] = useState(() => new Map());
+	const [changes, setChanges] = useState(() => new Map());
+	const [appliedSearch, setAppliedSearch] = useState("");
+	const [allMatching, setAllMatching] = useState(null);
+	const [selectingAll, setSelectingAll] = useState(false);
+	const [saving, setSaving] = useState(false);
+	const [saveNotice, setSaveNotice] = useState(null);
 
 	const isServerList = mode === "SERVERLIST";
 
@@ -97,6 +115,14 @@ export default function Feed() {
 					}`,
 			});
 			setManageProducts(data.products || []);
+			setKnown((current) => {
+				const next = new Map(current);
+				(data.products || []).forEach((product) =>
+					next.set(product.id, Boolean(product.inFeed)),
+				);
+				return next;
+			});
+			setAppliedSearch(search);
 			setManageTotal(data.total || 0);
 			setManageTotalPages(data.total_pages || 1);
 			setManagePage(page);
@@ -116,6 +142,25 @@ export default function Feed() {
 	useEffect(() => {
 		fetchProducts();
 	}, []);
+
+	const unsavedCount = changes.size;
+
+	// Leaving the page (reload, WordPress menu) with changes not saved: the browser asks.
+	// The plugin's own tabs ask through onUnsavedChange (App.js).
+	useEffect(() => {
+		onUnsavedChange(unsavedCount > 0);
+
+		if (unsavedCount === 0) {
+			return undefined;
+		}
+
+		const warn = (event) => {
+			event.preventDefault();
+			event.returnValue = "";
+		};
+		window.addEventListener("beforeunload", warn);
+		return () => window.removeEventListener("beforeunload", warn);
+	}, [unsavedCount]);
 
 	const openModeModal = () => {
 		setPendingMode(mode);
@@ -168,7 +213,7 @@ export default function Feed() {
 
 		if (scope === "manage") {
 			setManagePage(1);
-			fetchManageProducts(1, manageSearch, nextPerPage);
+			fetchManageProducts(1, appliedSearch, nextPerPage);
 			return;
 		}
 
@@ -176,7 +221,15 @@ export default function Feed() {
 		fetchProducts(1, feedSearch, mode, nextPerPage);
 	};
 
+	const resetSelection = () => {
+		setChanges(new Map());
+		setAllMatching(null);
+		setSaveNotice(null);
+	};
+
 	const openManageMode = () => {
+		resetSelection();
+		setKnown(new Map());
 		setManageMode(true);
 		setManagePage(1);
 		setManageSearch("");
@@ -184,42 +237,144 @@ export default function Feed() {
 	};
 
 	const closeManageMode = async () => {
+		if (unsavedCount > 0 && !window.confirm(leaveUnsavedMessage())) {
+			return;
+		}
+		resetSelection();
 		setManageMode(false);
 		await fetchProducts(feedPage, feedSearch);
 	};
 
-	const toggleProduct = async (productId, currentlyInFeed) => {
-		setManageProducts((current) =>
-			current.map((product) =>
-				product.id === productId
-					? { ...product, inFeed: !currentlyInFeed }
-					: product,
-			),
-		);
-		setInFeedCount((current) => current + (currentlyInFeed ? -1 : 1));
+	const isChecked = (productId) =>
+		changes.has(productId)
+			? changes.get(productId)
+			: Boolean(known.get(productId));
 
+	// entries: [productId, inFeed] pairs. A box set back to what the server has is no
+	// longer a change.
+	const applyChoices = (entries, savedState = known) => {
+		setChanges((current) => {
+			const next = new Map(current);
+			entries.forEach(([productId, inFeed]) => {
+				if (inFeed === Boolean(savedState.get(productId))) {
+					next.delete(productId);
+				} else {
+					next.set(productId, inFeed);
+				}
+			});
+			return next;
+		});
+		setSaveNotice(null);
+	};
+
+	const toggleProduct = (productId) => {
+		applyChoices([[productId, !isChecked(productId)]]);
+	};
+
+	const pageAllChecked =
+		manageProducts.length > 0 &&
+		manageProducts.every((product) => isChecked(product.id));
+
+	const toggleSelectAllVisibleProducts = () => {
+		applyChoices(manageProducts.map((product) => [product.id, !pageAllChecked]));
+	};
+
+	const allMatchingChecked =
+		allMatching !== null &&
+		allMatching.search === appliedSearch &&
+		allMatching.ids.length > 0 &&
+		allMatching.ids.every((productId) => isChecked(productId));
+
+	// Every product of the list for the current search, not only this page's.
+	const selectAllMatchingProducts = async () => {
+		setSelectingAll(true);
 		try {
-			if (currentlyInFeed) {
-				await apiFetch({
-					path: `/mdfcforwc/v1/admin/feed-products/${productId}`,
-					method: "DELETE",
-				});
-			} else {
-				await apiFetch({
-					path: "/mdfcforwc/v1/admin/feed-products",
-					method: "POST",
-					data: { productId },
-				});
-			}
-		} catch {
-			setManageProducts((current) =>
-				current.map((product) =>
-					product.id === productId
-						? { ...product, inFeed: currentlyInFeed }
-						: product,
-				),
+			const data = await apiFetch({
+				path: `/mdfcforwc/v1/admin/all-products/ids${appliedSearch ? `?search=${encodeURIComponent(appliedSearch)}` : ""}`,
+			});
+			const ids = data.ids || [];
+			const inFeed = new Set(data.inFeedIds || []);
+			const savedState = new Map(known);
+			ids.forEach((productId) => savedState.set(productId, inFeed.has(productId)));
+
+			setKnown(savedState);
+			applyChoices(
+				ids.map((productId) => [productId, true]),
+				savedState,
 			);
-			setInFeedCount((current) => current + (currentlyInFeed ? 1 : -1));
+			setAllMatching({ search: appliedSearch, ids });
+		} catch {
+			setSaveNotice({
+				status: "error",
+				message: __(
+					"Unable to load the products. Please try again.",
+					"marques-de-france-connector-for-woocommerce",
+				),
+			});
+		} finally {
+			setSelectingAll(false);
+		}
+	};
+
+	const unselectAllMatchingProducts = () => {
+		applyChoices(allMatching.ids.map((productId) => [productId, false]));
+	};
+
+	const discardChanges = () => {
+		resetSelection();
+	};
+
+	const saveSelection = async () => {
+		if (unsavedCount === 0 || saving) {
+			return;
+		}
+
+		const add = [];
+		const remove = [];
+		changes.forEach((inFeed, productId) =>
+			(inFeed ? add : remove).push(productId),
+		);
+
+		setSaving(true);
+		setSaveNotice(null);
+		try {
+			const data = await apiFetch({
+				path: "/mdfcforwc/v1/admin/feed-selection",
+				method: "POST",
+				data: { add, remove },
+			});
+			const count = data.inFeedCount ?? 0;
+
+			setKnown((current) => {
+				const next = new Map(current);
+				changes.forEach((inFeed, productId) => next.set(productId, inFeed));
+				return next;
+			});
+			setChanges(new Map());
+			setInFeedCount(count);
+			setSaveNotice({
+				status: "success",
+				message: sprintf(
+					_n(
+						"Selection saved: %d product in the feed.",
+						"Selection saved: %d products in the feed.",
+						count,
+						"marques-de-france-connector-for-woocommerce",
+					),
+					count,
+				),
+			});
+		} catch {
+			// The boxes stay as they are, so the merchant can try again.
+			setSaveNotice({
+				status: "error",
+				message: __(
+					"The selection could not be saved. Check your connection and try again.",
+					"marques-de-france-connector-for-woocommerce",
+				),
+			});
+		} finally {
+			setSaving(false);
 		}
 	};
 
@@ -267,13 +422,6 @@ export default function Feed() {
 		return parsePriceValue(product.price_html);
 	};
 
-	const STATUS_COLORS = {
-		confirmed: { background: "#00a32a", color: "#fff" },
-		cancelled: { background: "#d63638", color: "#fff" },
-		refunded: { background: "#9ea3a8", color: "#fff" },
-		pending: { background: "#f0c33c", color: "#2c3338" },
-	};
-
 	const STATUS_LABELS = {
 		publish: __("Publish", "marques-de-france-connector-for-woocommerce"),
 		draft: __("Draft", "marques-de-france-connector-for-woocommerce"),
@@ -304,6 +452,19 @@ export default function Feed() {
 			.replace(/\b\w/g, (char) => char.toUpperCase());
 	};
 
+	// Why the feed leaves a product out (MDFCFORWC_Feed::exclusion_reason() on the server).
+	const notSentReasonLabel = (reason) => {
+		const labels = {
+			not_published: __("Not published", "marques-de-france-connector-for-woocommerce"),
+			virtual: __("Virtual product", "marques-de-france-connector-for-woocommerce"),
+			out_of_stock: __("Out of stock", "marques-de-france-connector-for-woocommerce"),
+			no_price: __("No price", "marques-de-france-connector-for-woocommerce"),
+			no_variation: __("No variation available", "marques-de-france-connector-for-woocommerce"),
+		};
+
+		return labels[reason] || "";
+	};
+
 	const formatAvailabilityLabel = (value) => {
 		const raw = String(value ?? "").trim().toLowerCase();
 
@@ -326,45 +487,6 @@ export default function Feed() {
 		}
 
 		return value || __("Unknown", "marques-de-france-connector-for-woocommerce");
-	};
-
-	const chipStyle = (value) => {
-		const label = String(value || "").toLowerCase();
-
-		if (
-			label.includes("out of stock") ||
-			label.includes("out-of-stock") ||
-			label.includes("rupture") ||
-			label.includes("indisponible") ||
-			label.includes("unavailable") ||
-			label.includes("cancelled")
-		) {
-			return STATUS_COLORS.cancelled;
-		}
-
-		if (
-			label.includes("in stock") ||
-			label.includes("en stock") ||
-			label.includes("disponible") ||
-			label.includes("available") ||
-			label.includes("active") ||
-			label.includes("confirmed") ||
-			label.includes("publish") ||
-			label.includes("published")
-		) {
-			return STATUS_COLORS.confirmed;
-		}
-
-		if (
-			label.includes("inactive") ||
-			label.includes("draft") ||
-			label.includes("private") ||
-			label.includes("pending")
-		) {
-			return STATUS_COLORS.pending;
-		}
-
-		return STATUS_COLORS.refunded;
 	};
 
 	const handleSort = (field, scope = "feed") => {
@@ -446,57 +568,6 @@ export default function Feed() {
 		return value;
 	};
 
-	const toggleSelectAllVisibleProducts = async () => {
-		if (manageProducts.length === 0) {
-			return;
-		}
-
-		const nextInFeed = !manageProducts.every((product) => Boolean(product.inFeed));
-		const productsToToggle = manageProducts.filter(
-			(product) => Boolean(product.inFeed) !== nextInFeed,
-		);
-		const previousInFeed = manageProducts.map((product) => Boolean(product.inFeed));
-
-		setManageProducts((current) =>
-			current.map((product) => ({
-				...product,
-				inFeed: nextInFeed,
-			}))
-		);
-		setInFeedCount((current) => current + (nextInFeed ? productsToToggle.length : -productsToToggle.length));
-
-		try {
-			await Promise.all(
-				productsToToggle.map((product) =>
-					nextInFeed
-						? apiFetch({
-							path: "/mdfcforwc/v1/admin/feed-products",
-							method: "POST",
-							data: { productId: product.id },
-						})
-						: apiFetch({
-							path: `/mdfcforwc/v1/admin/feed-products/${product.id}`,
-							method: "DELETE",
-						}),
-				),
-			);
-		} catch {
-			setManageProducts((current) =>
-				current.map((product, index) => ({
-					...product,
-					inFeed: previousInFeed[index],
-				}))
-			);
-			setInFeedCount((current) => current + (nextInFeed ? -productsToToggle.length : productsToToggle.length));
-			setError(
-				__(
-					"Unable to update the selected products.",
-					"marques-de-france-connector-for-woocommerce",
-				)
-			);
-		}
-	};
-
 	let tableContent;
 
 	if (manageMode) {
@@ -550,6 +621,55 @@ export default function Feed() {
 								{sprintf(_n("%d product", "%d products", manageTotal, "marques-de-france-connector-for-woocommerce"), manageTotal)}
 							</p>
 						)}
+						{pageAllChecked && manageTotal > manageProducts.length && (
+							<div className="mdf-select-all-line">
+								{allMatchingChecked ? (
+									<>
+										<span>
+											{sprintf(
+												__("All %d products are selected.", "marques-de-france-connector-for-woocommerce"),
+												allMatching.ids.length,
+											)}
+										</span>
+										<Button
+											variant="link"
+											disabled={saving}
+											onClick={unselectAllMatchingProducts}
+										>
+											{sprintf(
+												__("Unselect all %d products", "marques-de-france-connector-for-woocommerce"),
+												allMatching.ids.length,
+											)}
+										</Button>
+									</>
+								) : (
+									<>
+										<span>
+											{sprintf(
+												_n(
+													"The %d product on this page is selected.",
+													"All %d products on this page are selected.",
+													manageProducts.length,
+													"marques-de-france-connector-for-woocommerce",
+												),
+												manageProducts.length,
+											)}
+										</span>
+										<Button
+											variant="link"
+											disabled={saving || selectingAll}
+											onClick={selectAllMatchingProducts}
+										>
+											{sprintf(
+												__("Select all %d products", "marques-de-france-connector-for-woocommerce"),
+												manageTotal,
+											)}
+										</Button>
+										{selectingAll && <Spinner />}
+									</>
+								)}
+							</div>
+						)}
 						<div className="mdf-table-wrap">
 							<table className="mdf-table">
 								<thead>
@@ -557,10 +677,9 @@ export default function Feed() {
 										<th style={{ width: 46 }}>
 											<input
 												type="checkbox"
-												checked={
-													manageProducts.length > 0 &&
-													manageProducts.every((product) => Boolean(product.inFeed))
-												}
+												aria-label={__("Select all products on this page", "marques-de-france-connector-for-woocommerce")}
+												checked={pageAllChecked}
+												disabled={saving}
 												onChange={toggleSelectAllVisibleProducts}
 												aria-label={__("Select all products on this page", "marques-de-france-connector-for-woocommerce")}
 											/>
@@ -632,11 +751,7 @@ export default function Feed() {
 										const availabilityLabel = formatAvailabilityLabel(
 											product.availability,
 										);
-										const availabilityStyle = chipStyle(product.availability);
 										const statusLabel = formatStatusLabel(
-											product.status || product.feed_status,
-										);
-										const statusStyle = chipStyle(
 											product.status || product.feed_status,
 										);
 
@@ -645,10 +760,9 @@ export default function Feed() {
 												<td>
 													<input
 														type="checkbox"
-														checked={Boolean(product.inFeed)}
-														onChange={() =>
-															toggleProduct(product.id, Boolean(product.inFeed))
-														}
+														checked={isChecked(product.id)}
+														disabled={saving}
+														onChange={() => toggleProduct(product.id)}
 													/>
 												</td>
 												<td>
@@ -694,34 +808,14 @@ export default function Feed() {
 												<td>{product.brand || "—"}</td>
 												<td>{renderPrice(product)}</td>
 												<td>
-													<span
-														style={{
-															background: availabilityStyle.background,
-															color: availabilityStyle.color,
-															borderRadius: 3,
-															display: "inline-block",
-															fontSize: 11,
-															fontWeight: 600,
-															padding: "2px 8px",
-														}}
-													>
+													<StatusText tone={"out of stock" === product.availability ? "error" : "success"}>
 														{availabilityLabel}
-													</span>
+													</StatusText>
 												</td>
 												<td>
-													<span
-														style={{
-															background: statusStyle.background,
-															borderRadius: 3,
-															color: statusStyle.color,
-															display: "inline-block",
-															fontSize: 11,
-															fontWeight: 600,
-															padding: "2px 8px",
-														}}
-													>
+													<StatusText tone={"publish" === (product.status || product.feed_status) ? "success" : "neutral"}>
 														{statusLabel}
-													</span>
+													</StatusText>
 												</td>
 											</tr>
 										);
@@ -733,20 +827,12 @@ export default function Feed() {
 							className="mdf-pagination"
 							style={{
 								display: "flex",
-								justifyContent: "space-between",
+								justifyContent: "flex-end",
 								alignItems: "center",
 								gap: 12,
 								marginTop: 16,
 							}}
 						>
-							<Button
-								type="button"
-								variant="primary"
-								style={{ minHeight: 40, height: 40 }}
-								onClick={closeManageMode}
-							>
-								{__("Save", "marques-de-france-connector-for-woocommerce")}
-							</Button>
 							{manageTotalPages > 1 && (
 								<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
 									<div className="mdf-pagination-content">
@@ -758,7 +844,7 @@ export default function Feed() {
 											variant="secondary"
 											style={{ backgroundColor: "#fff" }}
 											disabled={managePage <= 1}
-											onClick={() => fetchManageProducts(managePage - 1, manageSearch)}
+											onClick={() => fetchManageProducts(managePage - 1, appliedSearch)}
 										>
 											{__("Previous", "marques-de-france-connector-for-woocommerce")}
 										</Button>
@@ -766,7 +852,7 @@ export default function Feed() {
 											variant="secondary"
 											style={{ backgroundColor: "#fff" }}
 											disabled={managePage >= manageTotalPages}
-											onClick={() => fetchManageProducts(managePage + 1, manageSearch)}
+											onClick={() => fetchManageProducts(managePage + 1, appliedSearch)}
 										>
 											{__("Next", "marques-de-france-connector-for-woocommerce")}
 										</Button>
@@ -790,6 +876,54 @@ export default function Feed() {
 							)}
 						</div>
 					</>
+				)}
+
+				{(unsavedCount > 0 || saveNotice) && (
+					<div className="mdf-selection-bar" aria-live="polite">
+						{saveNotice && (
+							<Notice
+								status={saveNotice.status}
+								isDismissible
+								onRemove={() => setSaveNotice(null)}
+							>
+								{saveNotice.message}
+							</Notice>
+						)}
+						{unsavedCount > 0 && (
+							<div className="mdf-selection-bar__row">
+								<strong>
+									{sprintf(
+										_n(
+											"%d unsaved change",
+											"%d unsaved changes",
+											unsavedCount,
+											"marques-de-france-connector-for-woocommerce",
+										),
+										unsavedCount,
+									)}
+								</strong>
+								<div className="mdf-selection-bar__actions">
+									<Button
+										variant="secondary"
+										disabled={saving}
+										onClick={discardChanges}
+									>
+										{__("Discard changes", "marques-de-france-connector-for-woocommerce")}
+									</Button>
+									<Button
+										variant="primary"
+										isBusy={saving}
+										disabled={saving}
+										onClick={saveSelection}
+									>
+										{saving
+											? __("Saving…", "marques-de-france-connector-for-woocommerce")
+											: __("Save", "marques-de-france-connector-for-woocommerce")}
+									</Button>
+								</div>
+							</div>
+						)}
+					</div>
 				)}
 			</div>
 		);
@@ -838,7 +972,9 @@ export default function Feed() {
 				</form>
 				{feedTotal > 0 && (
 					<p className="mdf-sales__summary">
-						{sprintf(_n("%d product", "%d products", feedTotal, "marques-de-france-connector-for-woocommerce"), feedTotal)}
+						{isServerList
+							? sprintf(_n("%d product selected", "%d products selected", feedTotal, "marques-de-france-connector-for-woocommerce"), feedTotal)
+							: sprintf(_n("%d product", "%d products", feedTotal, "marques-de-france-connector-for-woocommerce"), feedTotal)}
 					</p>
 				)}
 				<div className="mdf-table-wrap">
@@ -890,13 +1026,16 @@ export default function Feed() {
 								<th>
 									{__("Status", "marques-de-france-connector-for-woocommerce")}
 								</th>
+								<th>
+									{_x("Sending", "feed column", "marques-de-france-connector-for-woocommerce")}
+								</th>
 							</tr>
 						</thead>
 						<tbody>
 							{feedLoading ? (
 								<tr>
 									<td
-										colSpan={5}
+										colSpan={6}
 										className="mdf-table__loading"
 										style={{ textAlign: "center" }}
 									>
@@ -907,13 +1046,13 @@ export default function Feed() {
 								</tr>
 							) : feedError ? (
 								<tr>
-									<td colSpan={5}>
+									<td colSpan={6}>
 										<div className="mdf-error">{feedError}</div>
 									</td>
 								</tr>
 							) : sortedProducts.length === 0 ? (
 								<tr>
-									<td colSpan={5} className="mdf-table__empty">
+									<td colSpan={6} className="mdf-table__empty">
 										{isServerList
 											? __(
 												"No products are currently selected for the feed.",
@@ -930,11 +1069,7 @@ export default function Feed() {
 									const availabilityLabel = formatAvailabilityLabel(
 										product.availability,
 									);
-									const availabilityStyle = chipStyle(product.availability);
 									const statusLabel = formatStatusLabel(
-										product.status || product.feed_status,
-									);
-									const statusStyle = chipStyle(
 										product.status || product.feed_status,
 									);
 
@@ -983,34 +1118,42 @@ export default function Feed() {
 											<td>{product.brand || "—"}</td>
 											<td>{renderPrice(product)}</td>
 											<td>
-												<span
-													style={{
-														background: availabilityStyle.background,
-														borderRadius: 3,
-														color: availabilityStyle.color,
-														display: "inline-block",
-														fontSize: 11,
-														fontWeight: 600,
-														padding: "2px 8px",
-													}}
-												>
+												<StatusText tone={"out of stock" === product.availability ? "error" : "success"}>
 													{availabilityLabel}
-												</span>
+												</StatusText>
 											</td>
 											<td>
-												<span
-													style={{
-														background: statusStyle.background,
-														borderRadius: 3,
-														color: statusStyle.color,
-														display: "inline-block",
-														fontSize: 11,
-														fontWeight: 600,
-														padding: "2px 8px",
-													}}
-												>
+												<StatusText tone={"publish" === (product.status || product.feed_status) ? "success" : "neutral"}>
 													{statusLabel}
-												</span>
+												</StatusText>
+											</td>
+											<td>
+												<StatusText tone={product.sent ? "success" : "error"}>
+													{product.sent
+														? _x("Sent", "product feed", "marques-de-france-connector-for-woocommerce")
+														: _x("Not sent", "product feed", "marques-de-france-connector-for-woocommerce")}
+												</StatusText>
+												{!product.sent && (
+													<div className="mdf-feed-reason">
+														{notSentReasonLabel(product.not_sent_reason)}
+													</div>
+												)}
+												{product.sent &&
+													product.total_variants > 0 &&
+													product.sent_variants < product.total_variants && (
+														<div className="mdf-feed-reason">
+															{sprintf(
+																_n(
+																	"%1$d of %2$d variation sent",
+																	"%1$d of %2$d variations sent",
+																	product.sent_variants,
+																	"marques-de-france-connector-for-woocommerce",
+																),
+																product.sent_variants,
+																product.total_variants,
+															)}
+														</div>
+													)}
 											</td>
 										</tr>
 									);
@@ -1160,7 +1303,7 @@ export default function Feed() {
 				<div style={{ marginBottom: 16 }}>
 					<Notice status="info" isDismissible={false}>
 						{__(
-							"Out-of-stock, inactive, or products missing a price, image, or brand are automatically excluded from the feed.",
+							"Unpublished, virtual, out-of-stock products and products without a price are not sent: the Sending column gives the reason for each product.",
 							"marques-de-france-connector-for-woocommerce",
 						)}
 					</Notice>
@@ -1442,7 +1585,9 @@ export default function Feed() {
 						type="button"
 						variant="primary"
 						style={{ minHeight: 40, height: 40 }}
-						onClick={closeManageMode}
+						isBusy={saving}
+						disabled={unsavedCount === 0 || saving}
+						onClick={saveSelection}
 					>
 						{__("Save", "marques-de-france-connector-for-woocommerce")}
 					</Button>
