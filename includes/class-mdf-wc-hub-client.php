@@ -5,14 +5,16 @@
  * Sends attributed WooCommerce sales to the MDF Hub at flux.marques-de-france.fr.
  *
  * Sync strategy:
- *   1. Primary: immediate wp_remote_post() at `woocommerce_thankyou` (timeout 5s).
+ *   1. Primary: immediate wp_remote_post() once the order is paid (timeout 5s). The
+ *      order was recorded as pending at checkout; a failed or abandoned payment is
+ *      never sent, so Marques de France never reports it as a sale.
  *   2. Fallback: if the HTTP request fails, schedule an async Action Scheduler retry.
  *   3. Safety-net: `mdfcforwc_flush_unsynced_sales` AS recurring action (hourly) catches
  *      any sales that slipped through (e.g. server restart, Hub downtime).
  *
  * Status sync:
- *   When an order is cancelled or refunded, send a status update to the Hub
- *   so the MDF dashboard reflects the correct revenue.
+ *   When a sent order is cancelled, refunded or its payment fails, send a status
+ *   update to the Hub so the MDF dashboard reflects the correct revenue.
  *
  * @package MDFCFORWC_Connector
  */
@@ -24,6 +26,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 class MDFCFORWC_Hub_Client {
 
 	const SYNC_TIMEOUT = 5; // seconds for immediate sync
+
+	/**
+	 * State of the one-off check of the sales recorded before 1.6.0: '1' once the upgrade
+	 * asks for it, 'scheduled' once queued, 'done' at the end (and from the start on a
+	 * new installation, see MDFCFORWC_Activator).
+	 */
+	const UNPAID_CHECK_OPTION = 'mdfcforwc_check_unpaid_sales';
+
+	/** Rows checked per background run of check_unpaid_sales(). */
+	const UNPAID_CHECK_BATCH = 100;
 
 	private static ?self $instance = null;
 
@@ -57,9 +69,89 @@ class MDFCFORWC_Hub_Client {
 		// Hourly flush of all unsynced sales
 		add_action( 'mdfcforwc_flush_unsynced_sales', [ $this, 'flush_unsynced_sales' ] );
 
+		// Payment → the pending row becomes a sale and is sent to the Hub. Both hooks:
+		// a manual change (bank transfer marked as paid) only fires the first, and a
+		// gateway may complete the payment with a status of its own.
+		add_action( 'woocommerce_order_status_changed', [ $this, 'on_order_status_changed' ], 10, 3 );
+		add_action( 'woocommerce_payment_complete',     [ $this, 'on_order_paid' ] );
+
 		// Order status transitions → Hub status update
 		add_action( 'woocommerce_order_status_cancelled', [ $this, 'on_order_cancelled' ] );
 		add_action( 'woocommerce_order_status_refunded',  [ $this, 'on_order_refunded' ] );
+		add_action( 'woocommerce_order_status_failed',    [ $this, 'on_order_failed' ] );
+
+		// One-off check of the sales recorded before 1.6.0
+		add_action( 'init', [ $this, 'maybe_schedule_unpaid_sales_check' ], 20 );
+		add_action( 'mdfcforwc_check_unpaid_sales', [ $this, 'check_unpaid_sales' ] );
+	}
+
+	// ---------------------------------------------------------------------------
+	// Payment: the order recorded at checkout becomes a sale
+	// ---------------------------------------------------------------------------
+
+	public function on_order_status_changed( $order_id, $from, $to ) {
+		$paid_statuses = wc_get_is_paid_statuses();
+
+		// Processing → completed is not a new payment.
+		if ( in_array( $to, $paid_statuses, true ) && ! in_array( $from, $paid_statuses, true ) ) {
+			$this->on_order_paid( $order_id );
+		}
+	}
+
+	/**
+	 * Confirms the order's pending row and sends the sale to the Hub, which tells the
+	 * brand by e-mail. Safe to call several times for the same payment.
+	 *
+	 * @param int $order_id WooCommerce order id.
+	 */
+	public function on_order_paid( $order_id ) {
+		$order = wc_get_order( $order_id );
+		if ( ! $order instanceof WC_Order ) {
+			return;
+		}
+
+		global $wpdb;
+		$table    = esc_sql( $wpdb->prefix . 'mdfcforwc_sales' );
+		$local_id = (string) $order->get_id();
+
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$status = $wpdb->get_var(
+			$wpdb->prepare( "SELECT status FROM `{$table}` WHERE order_id = %s LIMIT 1", $local_id )
+		);
+
+		if ( null === $status ) {
+			// No row, yet the order meta says Marques de France brought it: the row recorded
+			// at checkout was wiped in between, for instance by "Restore sales from Marques
+			// de France", which empties the table before reloading the Hub's sales.
+			if ( '1' !== $order->get_meta( MDFCFORWC_Attribution::META_ATTRIBUTED ) ) {
+				return;
+			}
+			MDFCFORWC_Attribution::insert_sale_row( $order, MDFCFORWC_Attribution::signals_from_order_meta( $order ), 'pending' );
+		} elseif ( 'pending' !== $status ) {
+			return;
+		}
+
+		// Only the request that moves the row from pending to confirmed sends it, so a
+		// payment reported twice (the gateway's notification and the customer's return)
+		// is sent once. Figures are read again from the paid order, and the date becomes
+		// the payment's, as on Marques de France.
+		$confirmed = $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE `{$table}` SET status = 'confirmed', order_number = %s, amount = %f, net_amount = %f, currency = %s, created_at = CURRENT_TIMESTAMP WHERE order_id = %s AND status = 'pending'",
+				$order->get_order_number(),
+				(float) $order->get_total(),
+				MDFCFORWC_Attribution::compute_net_amount( $order ),
+				$order->get_currency(),
+				$local_id
+			)
+		);
+		// phpcs:enable
+
+		if ( 1 !== $confirmed ) {
+			return;
+		}
+
+		$this->sync_sale( $order );
 	}
 
 	// ---------------------------------------------------------------------------
@@ -213,17 +305,29 @@ class MDFCFORWC_Hub_Client {
 		$this->update_sale_status( $order_id, 'refunded' );
 	}
 
+	/**
+	 * A failed payment on an order already sent: in practice an order recorded by 1.5.2
+	 * or earlier, which sent every order at checkout, before its payment. A pending row
+	 * is left alone: the customer can still pay a failed order.
+	 *
+	 * @param int $order_id WooCommerce order id.
+	 */
+	public function on_order_failed( $order_id ) {
+		$this->update_sale_status( $order_id, 'cancelled' );
+	}
+
 	private function update_sale_status( $order_id, string $status ) {
-		// Only update if we have a local record (non-attributed orders are not in the Hub)
 		global $wpdb;
 		$table = esc_sql( $wpdb->prefix . 'mdfcforwc_sales' );
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		$local = $wpdb->get_var(
-			$wpdb->prepare( "SELECT id FROM `{$table}` WHERE order_id = %s LIMIT 1", (string) $order_id )
+		$local_status = $wpdb->get_var(
+			$wpdb->prepare( "SELECT status FROM `{$table}` WHERE order_id = %s LIMIT 1", (string) $order_id )
 		);
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
-		if ( ! $local ) {
+		// No row: Marques de France did not bring the order, the Hub does not know it.
+		// Pending: the order was never paid, so never sent, and it is not a sale.
+		if ( null === $local_status || 'pending' === $local_status ) {
 			return;
 		}
 
@@ -247,6 +351,82 @@ class MDFCFORWC_Hub_Client {
 				error_log( '[MDF-WC] Failed to update Hub status for order ' . $order_id . ' to ' . $status ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 			}
 		}
+	}
+
+	// ---------------------------------------------------------------------------
+	// One-off check of the sales recorded before 1.6.0
+	// ---------------------------------------------------------------------------
+
+	public function maybe_schedule_unpaid_sales_check() {
+		if ( '1' !== get_option( self::UNPAID_CHECK_OPTION ) || ! function_exists( 'as_enqueue_async_action' ) ) {
+			return;
+		}
+
+		// Queued once: each batch queues the next one and the last one closes the check.
+		// Never queued again, so a batch that keeps failing cannot loop.
+		update_option( self::UNPAID_CHECK_OPTION, 'scheduled' );
+
+		if ( ! as_has_scheduled_action( 'mdfcforwc_check_unpaid_sales' ) ) {
+			as_enqueue_async_action( 'mdfcforwc_check_unpaid_sales', [ 0 ] );
+		}
+	}
+
+	/**
+	 * Up to 1.5.2, every attributed order was sent to the Hub at checkout, before its
+	 * payment, so failed or abandoned payments were reported as sales. Each such sale
+	 * is cancelled here and on Marques de France. Runs once in the background after
+	 * the update, one batch per run.
+	 *
+	 * @param int $after_id Last local row id checked by the previous batch.
+	 */
+	public function check_unpaid_sales( $after_id = 0 ) {
+		global $wpdb;
+		$table = esc_sql( $wpdb->prefix . 'mdfcforwc_sales' );
+
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT id, order_id FROM `{$table}` WHERE status = 'confirmed' AND id > %d ORDER BY id ASC LIMIT %d",
+				absint( $after_id ),
+				self::UNPAID_CHECK_BATCH
+			)
+		);
+		// phpcs:enable
+
+		foreach ( $rows as $row ) {
+			$order = wc_get_order( absint( $row->order_id ) );
+			if ( $order instanceof WC_Order && self::is_unpaid_order( $order ) ) {
+				$this->update_sale_status( $row->order_id, 'cancelled' );
+			}
+		}
+
+		if ( count( $rows ) < self::UNPAID_CHECK_BATCH ) {
+			update_option( self::UNPAID_CHECK_OPTION, 'done' );
+			return;
+		}
+
+		as_enqueue_async_action( 'mdfcforwc_check_unpaid_sales', [ (int) end( $rows )->id ] );
+	}
+
+	/**
+	 * An order that is not a sale: its payment failed, it was cancelled, or it is still
+	 * awaiting payment two days after checkout (abandoned at the payment page).
+	 *
+	 * @param WC_Order $order The WooCommerce order.
+	 * @return bool
+	 */
+	private static function is_unpaid_order( WC_Order $order ): bool {
+		if ( $order->has_status( [ 'failed', 'cancelled' ] ) ) {
+			return true;
+		}
+
+		if ( ! $order->has_status( [ 'pending', 'checkout-draft' ] ) ) {
+			return false;
+		}
+
+		$created = $order->get_date_created();
+
+		return $created && $created->getTimestamp() < time() - 2 * DAY_IN_SECONDS;
 	}
 
 	// ---------------------------------------------------------------------------

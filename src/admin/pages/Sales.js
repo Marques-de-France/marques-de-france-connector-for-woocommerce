@@ -399,12 +399,6 @@ export default function Sales() {
 								'marques-de-france-connector-for-woocommerce'
 							)}
 						</option>
-						<option value="pending">
-							{__(
-								'Pending',
-								'marques-de-france-connector-for-woocommerce'
-							)}
-						</option>
 					</select>
 					<div className="mdf-filter-calendar" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
 						<Button
