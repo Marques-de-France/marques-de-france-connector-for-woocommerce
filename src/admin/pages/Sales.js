@@ -1,8 +1,9 @@
 import { useState, useEffect } from '@wordpress/element';
-import { __ } from '@wordpress/i18n';
+import { __, _x } from '@wordpress/i18n';
 import apiFetch from '@wordpress/api-fetch';
 import { Button, DatePicker, Popover } from '@wordpress/components';
 import LoadingState from '../components/LoadingState';
+import StatusText from '../components/StatusText';
 import KpiCard from '../components/KpiCard';
 import RevenueChart from '../components/RevenueChart';
 
@@ -95,11 +96,25 @@ const RANGE_OPTIONS = [
 	},
 ];
 
-const STATUS_COLORS = {
-	confirmed: { background: '#00a32a', color: '#fff' },
-	cancelled: { background: '#d63638', color: '#fff' },
-	refunded: { background: '#9ea3a8', color: '#fff' },
-	pending: { background: '#f0c33c', color: '#2c3338' },
+// The label of a sale's status, for its badge and the status filter. Called at render
+// time, once the translations are loaded. The context keeps these apart from the
+// dashboard's plural « Confirmed » (« Confirmés »): here it is one sale.
+function saleStatusLabel(status) {
+	const labels = {
+		confirmed: _x('Confirmed', 'sale status', 'marques-de-france-connector-for-woocommerce'),
+		cancelled: _x('Cancelled', 'sale status', 'marques-de-france-connector-for-woocommerce'),
+		refunded: _x('Refunded', 'sale status', 'marques-de-france-connector-for-woocommerce'),
+	};
+
+	return labels[status] || status;
+}
+
+// The icon of a sale's status: a confirmed sale is a success, a cancelled one a problem,
+// a refunded one neutral.
+const SALE_STATUS_TONES = {
+	confirmed: 'success',
+	cancelled: 'error',
+	refunded: 'neutral',
 };
 
 function formatDateValue(date) {
@@ -382,22 +397,13 @@ export default function Sales() {
 							)}
 						</option>
 						<option value="confirmed">
-							{__(
-								'Confirmed',
-								'marques-de-france-connector-for-woocommerce'
-							)}
+							{saleStatusLabel('confirmed')}
 						</option>
 						<option value="cancelled">
-							{__(
-								'Cancelled',
-								'marques-de-france-connector-for-woocommerce'
-							)}
+							{saleStatusLabel('cancelled')}
 						</option>
 						<option value="refunded">
-							{__(
-								'Refunded',
-								'marques-de-france-connector-for-woocommerce'
-							)}
+							{saleStatusLabel('refunded')}
 						</option>
 					</select>
 					<div className="mdf-filter-calendar" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -613,11 +619,6 @@ export default function Sales() {
 							{!salesLoading &&
 								sales?.sales?.map((row) => {
 									const orderUrl = `${window.location.origin}/wp-admin/post.php?post=${row.order_id}&action=edit`;
-									const colors =
-										STATUS_COLORS[row.status] || {
-											background: '#e0e0e0',
-											color: '#333',
-										};
 									return (
 										<tr key={row.id}>
 											<td>
@@ -643,20 +644,9 @@ export default function Sales() {
 												</td>
 											)}
 											<td>
-												<span
-													style={{
-														background:
-															colors.background,
-														borderRadius: 3,
-														color: colors.color,
-														fontSize: 11,
-														fontWeight: 600,
-														padding: '2px 8px',
-														textTransform: 'capitalize',
-													}}
-												>
-													{row.status}
-												</span>
+												<StatusText tone={SALE_STATUS_TONES[row.status] || 'neutral'}>
+													{saleStatusLabel(row.status)}
+												</StatusText>
 											</td>
 											<td>
 												{row.created_at

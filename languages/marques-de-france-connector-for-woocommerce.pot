@@ -407,3 +407,119 @@ msgstr ""
 
 msgid "Commission"
 msgstr ""
+
+#: src/admin/pages/Sales.js
+msgctxt "sale status"
+msgid "Confirmed"
+msgstr ""
+
+#: src/admin/pages/Sales.js
+msgctxt "sale status"
+msgid "Cancelled"
+msgstr ""
+
+#: src/admin/pages/Sales.js
+msgctxt "sale status"
+msgid "Refunded"
+msgstr ""
+
+#: src/admin/App.js src/admin/pages/Feed.js
+msgid "Your changes are not saved. Leave without saving?"
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgid "Unable to load the products. Please try again."
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgid "The selection could not be saved. Check your connection and try again."
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgid "All %d products are selected."
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgid "Unselect all %d products"
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgid "Select all %d products"
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgid "Select all products on this page"
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgid "Discard changes"
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgid "Saving…"
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgid "Selection saved: %d product in the feed."
+msgid_plural "Selection saved: %d products in the feed."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/admin/pages/Feed.js
+msgid "The %d product on this page is selected."
+msgid_plural "All %d products on this page are selected."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/admin/pages/Feed.js
+msgid "%d unsaved change"
+msgid_plural "%d unsaved changes"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/admin/pages/Feed.js
+msgid "Not published"
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgid "Virtual product"
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgid "No price"
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgid "No variation available"
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgctxt "feed column"
+msgid "Sending"
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgctxt "product feed"
+msgid "Sent"
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgctxt "product feed"
+msgid "Not sent"
+msgstr ""
+
+#: src/admin/pages/Feed.js
+msgid "%d product selected"
+msgid_plural "%d products selected"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/admin/pages/Feed.js
+msgid "%1$d of %2$d variation sent"
+msgid_plural "%1$d of %2$d variations sent"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/admin/pages/Feed.js
+msgid "Unpublished, virtual, out-of-stock products and products without a price are not sent: the Sending column gives the reason for each product."
+msgstr ""
