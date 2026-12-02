@@ -3,7 +3,7 @@ Contributors: marquesdefrance
 Tags: woocommerce, sales attribution, product feed
 Requires at least: 6.5
 Tested up to: 7.1
-Stable tag: 1.5.2
+Stable tag: 1.6.0
 Requires PHP: 7.4
 Requires Plugins: woocommerce
 License: GPLv2 or later
@@ -23,7 +23,7 @@ Once activated, the plugin works silently in the background to connect your stor
 When a customer clicks on your listing in Marques de France (site et app mobile) and completes a purchase on your store, the plugin automatically records the sale and reports it to Marques de France. It works across multiple visits: if someone browses, leaves, and comes back within 30 days, the attribution is still credited to your listing.
 
 **Keeps your revenue data accurate**
-Every attributed order is synced to Marques de France in real time. If a customer cancels or gets a refund, the platform is updated automatically so your revenue figures always stay accurate.
+Every attributed order is synced to Marques de France in real time, as soon as it is paid. An order whose payment fails or is abandoned is never reported as a sale. If a customer cancels or gets a refund, the platform is updated automatically so your revenue figures always stay accurate.
 
 **Generates your product feed**
 The plugin gives Marques de France access to your product catalog through a secure, token-protected endpoint. This powers the product listings displayed to visitors browsing your brand on the platform.
@@ -65,8 +65,8 @@ This plugin communicates with **Marques de France**, a service operated by Marqu
 **When data is sent**:
 
 * On plugin activation: the store URL is sent to register the installation.
-* On each attributed order (checkout completion): order ID, total amount, currency, and attribution signals (UTM parameters, referrer URL) are sent.
-* On order cancellation or refund: the order ID and new status are sent to update the revenue record.
+* On each attributed order, once it is paid: order ID, total amount, currency, and attribution signals (UTM parameters, referrer URL) are sent. An order whose payment fails or is abandoned is not sent.
+* On order cancellation, refund or failed payment of an order already sent: the order ID and new status are sent to update the revenue record.
 
 **Data sent**: site URL, WooCommerce order ID, order number, order amount, currency, and optional marketing attribution signals (UTM source, medium, campaign, content, term, landing page, referrer). No personal customer data (names, addresses, emails) is ever transmitted.
 
@@ -83,7 +83,7 @@ Your Secure Token is provided by Marques de France when you join the partner pro
 
 = Which sales are tracked? =
 
-Only sales that can be attributed to a visit originating from the Marques de France directory are recorded. Orders from other sources are not sent to Marques de France.
+Only paid orders that can be attributed to a visit originating from the Marques de France directory are recorded. Orders from other sources, and orders whose payment fails or is abandoned, are not sent to Marques de France. An order paid later, such as a bank transfer or a cheque, is sent when you mark it as paid (Processing or Completed).
 
 = What data is sent to Marques de France? =
 
@@ -103,6 +103,9 @@ Yes. Go to **Marques de France > Dashboard** in WP Admin. The dashboard shows th
 4. Settings: Secure Token (access code) configuration to connect the store to Marques de France.
 
 == Upgrade Notice ==
+
+= 1.6.0 =
+Recommended for all stores: an order is now reported to Marques de France only once it is paid, so a failed or abandoned payment no longer appears as a sale. After the update, earlier sales whose payment failed are cancelled automatically.
 
 = 1.5.2 =
 Recommended for stores selling products with variations: a visitor who clicks a variation on Marques de France now lands on your product page with that variation already selected.
@@ -135,6 +138,12 @@ Improved partner-facing wording in admin notices and updated translations for cl
 Initial release.
 
 == Changelog ==
+
+= 1.6.0 =
+* Fix: an attributed order is sent to Marques de France once it is paid (Processing or Completed), no longer at checkout. An order whose payment fails or is abandoned at the payment page, for example a declined card followed by a new attempt, no longer counts as a sale nor sends a sale notification. An order paid later, such as a bank transfer or a cheque, is sent when you mark it as paid.
+* Fix: a failed payment on an order already sent cancels the sale on Marques de France, as a cancellation does.
+* Improvement: after the update, a one-off background check cancels the earlier sales whose order was never paid (failed, cancelled, or still awaiting payment two days after checkout), in the plugin's dashboard and on Marques de France.
+* Improvement: the sales list no longer offers a "Pending" filter: orders awaiting payment are not sales and are not listed.
 
 = 1.5.2 =
 * Improvement: in the product feed, each variation's link (`g:link`) now opens your product page with that variation already selected, using WooCommerce's own variation URL (for example `?attribute_pa_size=m`). The product page link (`parent_link`) is unchanged.

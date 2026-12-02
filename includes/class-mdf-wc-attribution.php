@@ -3,7 +3,9 @@
  * Attribution
  *
  * Reads attribution signals from WC session (and cookie fallbacks) at checkout,
- * attaches them as order meta, and records the sale in the local DB.
+ * attaches them as order meta, and records the order in the local DB as pending.
+ * It only becomes a sale, sent to the Hub, once it is paid
+ * (MDFCFORWC_Hub_Client::on_order_paid()): a failed or abandoned payment is not a sale.
  *
  * Signal priority:
  *  1. mdf_attributed  → WC session || $_COOKIE['mdf_attributed']
@@ -221,6 +223,16 @@ class MDFCFORWC_Attribution {
 			return;
 		}
 
+		$this->write_order_meta( $order, $signals );
+	}
+
+	/**
+	 * Writes the attribution signals on the order (saved with it by the caller).
+	 *
+	 * @param WC_Order $order   The WooCommerce order.
+	 * @param array    $signals Output of collect_signals().
+	 */
+	private function write_order_meta( WC_Order $order, array $signals ) {
 		$order->update_meta_data( self::META_ATTRIBUTED,    '1' );
 		$order->update_meta_data( self::META_SOURCE,         $signals['source'] );
 		$order->update_meta_data( self::META_UTM_SOURCE,     $signals['utm_source'] );
@@ -278,6 +290,33 @@ class MDFCFORWC_Attribution {
 			return; // Not an MDF-attributed order — don't record
 		}
 
+		// The payment step reads the attribution from the order meta. WooCommerce writes
+		// its own attribution, one of our fallbacks, after woocommerce_checkout_create_order,
+		// so attach_to_order() misses an order that only it attributes.
+		if ( '1' !== $order->get_meta( self::META_ATTRIBUTED ) ) {
+			$this->write_order_meta( $order, $signals );
+			$order->save();
+		}
+
+		// Not a sale yet: the payment can still fail or be abandoned. The row is confirmed
+		// and sent to the Hub once the order is paid.
+		self::insert_sale_row( $order, $signals, 'pending' );
+
+		// A payment already completed by the time this hook runs.
+		if ( $order->is_paid() ) {
+			MDFCFORWC_Hub_Client::get_instance()->on_order_paid( $order->get_id() );
+		}
+	}
+
+	/**
+	 * Inserts the local row of an attributed order, once per order.
+	 *
+	 * @param WC_Order $order   The WooCommerce order.
+	 * @param array    $signals Output of collect_signals() or signals_from_order_meta().
+	 * @param string   $status  Row status, 'pending' until the order is paid.
+	 * @return bool True when the row was inserted, false when the order already has one.
+	 */
+	public static function insert_sale_row( WC_Order $order, array $signals, string $status ): bool {
 		global $wpdb;
 		$table = esc_sql( $wpdb->prefix . 'mdfcforwc_sales' );
 
@@ -289,7 +328,7 @@ class MDFCFORWC_Attribution {
 		// phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 
 		if ( $existing ) {
-			return;
+			return false;
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
@@ -302,27 +341,38 @@ class MDFCFORWC_Attribution {
 				'amount'            => (float) $order->get_total(),
 				'net_amount'        => self::compute_net_amount( $order ),
 				'currency'          => $order->get_currency(),
-				'attribution_source' => $signals['source'],
+				'attribution_source' => $signals['source'] ?? '',
 				'signals_json'      => wp_json_encode( $signals ),
-				'utm_source'        => $signals['utm_source'],
-				'utm_medium'        => $signals['utm_medium'],
-				'utm_campaign'      => $signals['utm_campaign'],
-				'utm_content'       => $signals['utm_content'],
-				'utm_term'          => $signals['utm_term'],
-				'landing_site'      => $signals['landing_site'],
-				'referring_site'    => $signals['referring_site'],
-				'landing_ref'       => $signals['landing_ref'],
-				'click_id'          => $signals['click_id'],
-				'status'            => 'confirmed',
+				'utm_source'        => $signals['utm_source'] ?? '',
+				'utm_medium'        => $signals['utm_medium'] ?? '',
+				'utm_campaign'      => $signals['utm_campaign'] ?? '',
+				'utm_content'       => $signals['utm_content'] ?? '',
+				'utm_term'          => $signals['utm_term'] ?? '',
+				'landing_site'      => $signals['landing_site'] ?? '',
+				'referring_site'    => $signals['referring_site'] ?? '',
+				'landing_ref'       => $signals['landing_ref'] ?? '',
+				'click_id'          => $signals['click_id'] ?? '',
+				'status'            => $status,
 				'hub_synced'        => 0,
 			],
 			[ '%s', '%s', '%s', '%f', '%f', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d' ]
 		);
 
-		// Trigger Hub sync
-		if ( $wpdb->insert_id ) {
-			MDFCFORWC_Hub_Client::get_instance()->sync_sale( $order );
-		}
+		return (bool) $wpdb->insert_id;
+	}
+
+	/**
+	 * The attribution signals saved on the order at checkout, for a payment step that runs
+	 * without the customer's session or cookies (a gateway's server notification, an admin
+	 * marking a bank transfer as paid).
+	 *
+	 * @param WC_Order $order The WooCommerce order.
+	 * @return array Same keys as collect_signals().
+	 */
+	public static function signals_from_order_meta( WC_Order $order ): array {
+		$saved = json_decode( (string) $order->get_meta( self::META_SIGNALS_JSON ), true );
+
+		return array_map( 'strval', array_merge( self::get_order_attribution( $order ), is_array( $saved ) ? $saved : [] ) );
 	}
 
 	// ---------------------------------------------------------------------------

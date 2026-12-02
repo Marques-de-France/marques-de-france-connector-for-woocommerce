@@ -1,6 +1,6 @@
 {
   "name": "marques-de-france-connector-for-woocommerce",
-  "version": "1.5.2",
+  "version": "1.6.0",
   "description": "Marques de France WooCommerce Connector",
   "scripts": {
     "build": "wp-scripts build",
