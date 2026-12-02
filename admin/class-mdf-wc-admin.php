@@ -745,9 +745,10 @@ class MDFCFORWC_Admin {
 		$table = esc_sql( $wpdb->prefix . 'mdfcforwc_sales' );
 
 		// amount > 0 everywhere: a zero-total order is not a sale
-		// (MDFCFORWC_Attribution::is_countable_order()).
+		// (MDFCFORWC_Attribution::is_countable_order()). Nor is a pending row, an order
+		// not paid yet.
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		$total     = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$table}` WHERE amount > 0" );
+		$total     = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$table}` WHERE status <> 'pending' AND amount > 0" );
 		$confirmed = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$table}` WHERE status = 'confirmed' AND amount > 0" );
 		$revenue   = (float) $wpdb->get_var( "SELECT COALESCE(SUM(amount), 0) FROM `{$table}` WHERE status = 'confirmed' AND amount > 0" );
 		$commission = (float) $wpdb->get_var( "SELECT COALESCE(SUM(commission_amount), 0) FROM `{$table}` WHERE status = 'confirmed' AND amount > 0" );
@@ -891,7 +892,7 @@ class MDFCFORWC_Admin {
 		$sort_col     = in_array( $sort_f, $valid_fields, true ) ? $sort_f : 'created_at';
 		$sort_asc     = ( $sort_d === 'asc' );
 
-		$status_active    = ( $status && in_array( $status, [ 'confirmed', 'cancelled', 'refunded', 'pending' ], true ) ) ? 1 : 0;
+		$status_active    = ( $status && in_array( $status, [ 'confirmed', 'cancelled', 'refunded' ], true ) ) ? 1 : 0;
 		$status_val       = $status_active ? sanitize_text_field( $status ) : '';
 		$search_active    = ! empty( $search ) ? 1 : 0;
 		$like_val         = $search_active ? '%' . $wpdb->esc_like( sanitize_text_field( $search ) ) . '%' : '';
@@ -900,8 +901,9 @@ class MDFCFORWC_Admin {
 		$date_to_active   = ! empty( $date_to ) ? 1 : 0;
 		$date_to_val      = $date_to_active ? sanitize_text_field( $date_to ) . ' 23:59:59' : '';
 
-		// A zero-total order is not a sale (MDFCFORWC_Attribution::is_countable_order())
-		$conditions = [ 'amount > 0' ];
+		// A zero-total order is not a sale (MDFCFORWC_Attribution::is_countable_order()),
+		// nor is an order not paid yet (pending row).
+		$conditions = [ "status <> 'pending'", 'amount > 0' ];
 		$params     = [];
 
 		if ( $status_active ) {

@@ -77,6 +77,11 @@ class MDFCFORWC_Activator {
 		// Create feed_products table for SERVERLIST mode.
 		self::create_feed_products_table( $charset_collate );
 
+		// A new installation has no sale recorded before 1.6.0 to check. Kept as an
+		// autoloaded option, so reading it on each request costs no query.
+		// (MDFCFORWC_Hub_Client::UNPAID_CHECK_OPTION; the class is not loaded yet here.)
+		add_option( 'mdfcforwc_check_unpaid_sales', 'done' );
+
 		// Store the DB version for future migrations
 		update_option( 'mdfcforwc_db_version', MDFCFORWC_DB_VERSION );
 	}
@@ -195,6 +200,13 @@ class MDFCFORWC_Activator {
 			$wpdb->query( "ALTER TABLE `{$table}` ADD COLUMN commission_rate FLOAT DEFAULT NULL AFTER commission_amount" );
 		}
 		// phpcs:enable
+
+		// Sales recorded before 1.6.0 were sent at checkout, before their payment: check
+		// once, in the background, that their orders were paid
+		// (MDFCFORWC_Hub_Client::check_unpaid_sales()).
+		if ( version_compare( (string) get_option( 'mdfcforwc_db_version', '0' ), '1.6.0', '<' ) ) {
+			update_option( MDFCFORWC_Hub_Client::UNPAID_CHECK_OPTION, '1' );
+		}
 
 		update_option( 'mdfcforwc_db_version', MDFCFORWC_DB_VERSION );
 	}
