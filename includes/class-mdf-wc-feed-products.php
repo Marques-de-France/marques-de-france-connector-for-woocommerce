@@ -33,38 +33,65 @@ class MDFCFORWC_Feed_Products {
 		return array_map( 'intval', $rows ?: [] );
 	}
 
+	/** Rows written per SQL statement by add_products() and remove_products(). */
+	const CHUNK = 500;
+
 	/**
-	 * Adds a product to the feed (idempotent — replaces if already present).
+	 * Adds products to the feed in one statement per 500 ids. A product already in the
+	 * feed keeps its row (and its added_at).
 	 *
-	 * @param int $product_id WooCommerce product post ID.
-	 * @return bool True on success.
+	 * @param int[] $product_ids WooCommerce product post IDs.
+	 * @return bool True when every statement succeeded.
 	 */
-	public static function add_product( int $product_id ): bool {
+	public static function add_products( array $product_ids ): bool {
 		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Write operation; caching is not applicable.
-		$result = $wpdb->replace(
-			self::table(),
-			[ 'product_id' => $product_id ],
-			[ '%d' ]
-		);
-		return false !== $result;
+		$table = self::table();
+		$now   = current_time( 'mysql' );
+		$ok    = true;
+
+		foreach ( array_chunk( $product_ids, self::CHUNK ) as $chunk ) {
+			$values = [];
+			foreach ( $chunk as $product_id ) {
+				$values[] = (int) $product_id;
+				$values[] = $now;
+			}
+
+			// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,PluginCheck.Security.DirectDB.UnescapedDBParameter
+			// Table name is from $wpdb->prefix (not user input); one (%d, %s) placeholder pair per id.
+			$sql = $wpdb->prepare(
+				'INSERT IGNORE INTO `' . $table . '` (product_id, added_at) VALUES ' . implode( ', ', array_fill( 0, count( $chunk ), '(%d, %s)' ) ),
+				...$values
+			);
+			$ok = false !== $wpdb->query( $sql ) && $ok;
+			// phpcs:enable
+		}
+
+		return $ok;
 	}
 
 	/**
-	 * Removes a product from the feed.
+	 * Removes products from the feed in one statement per 500 ids.
 	 *
-	 * @param int $product_id WooCommerce product post ID.
-	 * @return bool True on success.
+	 * @param int[] $product_ids WooCommerce product post IDs.
+	 * @return bool True when every statement succeeded.
 	 */
-	public static function remove_product( int $product_id ): bool {
+	public static function remove_products( array $product_ids ): bool {
 		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Write operation; caching is not applicable.
-		$result = $wpdb->delete(
-			self::table(),
-			[ 'product_id' => $product_id ],
-			[ '%d' ]
-		);
-		return false !== $result;
+		$table = self::table();
+		$ok    = true;
+
+		foreach ( array_chunk( $product_ids, self::CHUNK ) as $chunk ) {
+			// phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,PluginCheck.Security.DirectDB.UnescapedDBParameter
+			// Table name is from $wpdb->prefix (not user input); one %d placeholder per id.
+			$sql = $wpdb->prepare(
+				'DELETE FROM `' . $table . '` WHERE product_id IN (' . implode( ', ', array_fill( 0, count( $chunk ), '%d' ) ) . ')',
+				...array_map( 'intval', $chunk )
+			);
+			$ok = false !== $wpdb->query( $sql ) && $ok;
+			// phpcs:enable
+		}
+
+		return $ok;
 	}
 
 	/**

@@ -1,8 +1,8 @@
-import { useEffect, useState } from '@wordpress/element';
+import { useEffect, useState, useRef } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 import apiFetch from '@wordpress/api-fetch';
 import Dashboard from './pages/Dashboard';
-import Feed from './pages/Feed';
+import Feed, { leaveUnsavedMessage } from './pages/Feed';
 import Sales from './pages/Sales';
 import PendingApproval from './pages/PendingApproval';
 import Settings from './pages/Settings';
@@ -39,6 +39,8 @@ export default function App() {
 	const [ activeTab, setActiveTab ] = useState( getInitialTab );
 	const [ hubStatus, setHubStatus ] = useState( null );
 	const [ hubStatusLoading, setHubStatusLoading ] = useState( true );
+	// The feed's manual selection has changes not saved (set by Feed).
+	const feedUnsaved = useRef( false );
 
 	useEffect( () => {
 		apiFetch( { path: '/mdfcforwc/v1/admin/hub-status' } )
@@ -49,7 +51,16 @@ export default function App() {
 
 	useEffect( () => {
 		const syncFromUrl = () => {
-			setActiveTab( getInitialTab() );
+			const nextTab = getInitialTab();
+
+			// Browser back/forward out of the feed with changes not saved: stay if asked.
+			if ( feedUnsaved.current && 'feed' !== nextTab && ! window.confirm( leaveUnsavedMessage() ) ) {
+				window.history.pushState( {}, '', `${ window.location.pathname }?page=${ MENU_SLUG }-feed` );
+				return;
+			}
+
+			feedUnsaved.current = false;
+			setActiveTab( nextTab );
 		};
 
 		window.addEventListener( 'popstate', syncFromUrl );
@@ -57,6 +68,13 @@ export default function App() {
 	}, [] );
 
 	const handleTabClick = ( key ) => {
+		if ( feedUnsaved.current && 'feed' !== key && ! window.confirm( leaveUnsavedMessage() ) ) {
+			return;
+		}
+		if ( 'feed' !== key ) {
+			feedUnsaved.current = false;
+		}
+
 		const pageSlug = key === 'dashboard' ? MENU_SLUG : `${ MENU_SLUG }-${ key }`;
 		const nextUrl = `${ window.location.pathname }?page=${ pageSlug }`;
 
@@ -69,7 +87,13 @@ export default function App() {
 			case 'dashboard':
 				return <Dashboard hubStatus={ hubStatus } />;
 			case 'feed':
-				return <Feed />;
+				return (
+					<Feed
+						onUnsavedChange={ ( unsaved ) => {
+							feedUnsaved.current = unsaved;
+						} }
+					/>
+				);
 			case 'sales':
 				return <Sales />;
 			case 'settings':

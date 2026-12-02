@@ -384,29 +384,32 @@ class MDFCFORWC_Admin {
 			],
 		] );
 
-		// POST /wp-json/mdfcforwc/v1/admin/feed-products
-		register_rest_route( self::REST_NAMESPACE, '/admin/feed-products', [
-			'methods'             => WP_REST_Server::CREATABLE,
-			'callback'            => [ $this, 'rest_add_feed_product' ],
+		// GET /wp-json/mdfcforwc/v1/admin/all-products/ids?search=
+		// Every product of the selection list for this search, for « select all ».
+		register_rest_route( self::REST_NAMESPACE, '/admin/all-products/ids', [
+			'methods'             => WP_REST_Server::READABLE,
+			'callback'            => [ $this, 'rest_all_product_ids' ],
 			'permission_callback' => function () {
 				return $this->user_can_access();
 			},
 			'args' => [
-				'productId' => [
-					'type'              => 'integer',
-					'required'          => true,
-					'sanitize_callback' => 'absint',
-				],
+				'search' => [ 'type' => 'string', 'sanitize_callback' => 'sanitize_text_field' ],
 			],
 		] );
 
-		// DELETE /wp-json/mdfcforwc/v1/admin/feed-products/(?P<productId>[0-9]+)
-		register_rest_route( self::REST_NAMESPACE, '/admin/feed-products/(?P<productId>[0-9]+)', [
-			'methods'             => WP_REST_Server::DELETABLE,
-			'callback'            => [ $this, 'rest_remove_feed_product' ],
+		// POST /wp-json/mdfcforwc/v1/admin/feed-selection  { add: [ids], remove: [ids] }
+		// Saves the manual selection's changes in one request, when the merchant clicks
+		// « Save ». Ticking a box only changes the page.
+		register_rest_route( self::REST_NAMESPACE, '/admin/feed-selection', [
+			'methods'             => WP_REST_Server::CREATABLE,
+			'callback'            => [ $this, 'rest_save_feed_selection' ],
 			'permission_callback' => function () {
 				return $this->user_can_access();
 			},
+			'args' => [
+				'add'    => [ 'type' => 'array', 'items' => [ 'type' => 'integer' ], 'default' => [] ],
+				'remove' => [ 'type' => 'array', 'items' => [ 'type' => 'integer' ], 'default' => [] ],
+			],
 		] );
 	}
 
@@ -455,32 +458,59 @@ class MDFCFORWC_Admin {
 		return new WP_REST_Response( [ 'feedFilterMode' => $new_mode ], 200 );
 	}
 
+	/**
+	 * The products of the manual selection list: published, by name, matching the search
+	 * on the name, the content or the SKU.
+	 *
+	 * @param string $search Search terms, '' for every product.
+	 * @param array  $args   WP_Query args added to the base ones (paging, fields).
+	 * @return WP_Query
+	 */
+	private function query_all_products( string $search, array $args ): WP_Query {
+		return $this->query_products(
+			array_merge(
+				[
+					'post_type'   => 'product',
+					'post_status' => 'publish',
+					'orderby'     => 'title',
+					'order'       => 'ASC',
+				],
+				$args
+			),
+			$search
+		);
+	}
+
+	/**
+	 * Runs a product query, matching the search on the name, the content or the SKU.
+	 *
+	 * @param array  $args   WP_Query args.
+	 * @param string $search Search terms, '' for none.
+	 * @return WP_Query
+	 */
+	private function query_products( array $args, string $search ): WP_Query {
+		if ( '' === $search ) {
+			return new WP_Query( $args );
+		}
+
+		$args['s']                 = $search;
+		$this->product_search_term = $search;
+		add_filter( 'posts_search', [ $this, 'extend_product_search_with_sku' ], 10, 2 );
+
+		$query = new WP_Query( $args );
+
+		remove_filter( 'posts_search', [ $this, 'extend_product_search_with_sku' ], 10 );
+		$this->product_search_term = '';
+
+		return $query;
+	}
+
 	public function rest_all_products( WP_REST_Request $request ): WP_REST_Response {
-		$search   = $request->get_param( 'search' );
+		$search   = (string) $request->get_param( 'search' );
 		$page     = max( 1, (int) $request->get_param( 'page' ) );
 		$per_page = min( 100, max( 1, (int) $request->get_param( 'per_page' ) ) );
 
-		$wp_args = [
-			'post_type'      => 'product',
-			'post_status'    => 'publish',
-			'posts_per_page' => $per_page,
-			'paged'          => $page,
-			'orderby'        => 'title',
-			'order'          => 'ASC',
-		];
-
-		if ( $search ) {
-			$wp_args['s']              = $search;
-			$this->product_search_term = $search;
-			add_filter( 'posts_search', [ $this, 'extend_product_search_with_sku' ], 10, 2 );
-		}
-
-		$wp_query = new WP_Query( $wp_args );
-
-		if ( $search ) {
-			remove_filter( 'posts_search', [ $this, 'extend_product_search_with_sku' ], 10 );
-			$this->product_search_term = '';
-		}
+		$wp_query = $this->query_all_products( $search, [ 'posts_per_page' => $per_page, 'paged' => $page ] );
 
 		$total       = (int) $wp_query->found_posts;
 		$total_pages = (int) ceil( $total / $per_page );
@@ -504,19 +534,9 @@ class MDFCFORWC_Admin {
 
 			$brand = $this->get_product_brand( $product->get_id() );
 
-			$total_variants     = 0;
-			$available_variants = 0;
-
-			if ( $product->is_type( 'variable' ) ) {
-				$variation_ids  = $product->get_children();
-				$total_variants = count( $variation_ids );
-				foreach ( $variation_ids as $variation_id ) {
-					$variation = wc_get_product( $variation_id );
-					if ( $variation && $variation->is_in_stock() && $variation->is_purchasable() ) {
-						$available_variants++;
-					}
-				}
-			}
+			// Counted, not loaded: loading every variation made each page of the list slow
+			// on catalogues with many variable products.
+			$total_variants = $product->is_type( 'variable' ) ? count( $product->get_children() ) : 0;
 
 			$items[] = [
 				'id'                 => $product->get_id(),
@@ -530,7 +550,6 @@ class MDFCFORWC_Admin {
 				'inFeed'             => isset( $feed_ids_set[ $product->get_id() ] ),
 				'type'               => $product->get_type(),
 				'total_variants'     => $total_variants,
-				'available_variants' => $available_variants,
 				'edit_url'           => get_edit_post_link( $product->get_id(), 'raw' ),
 			];
 		}
@@ -555,27 +574,57 @@ class MDFCFORWC_Admin {
 		return get_bloginfo( 'name' );
 	}
 
-	public function rest_add_feed_product( WP_REST_Request $request ): WP_REST_Response {
-		$product_id = (int) $request->get_param( 'productId' );
+	public function rest_all_product_ids( WP_REST_Request $request ): WP_REST_Response {
+		$query = $this->query_all_products(
+			(string) $request->get_param( 'search' ),
+			[ 'posts_per_page' => -1, 'fields' => 'ids', 'no_found_rows' => true ]
+		);
+		$ids     = array_map( 'intval', $query->posts );
+		$in_feed = array_flip( MDFCFORWC_Feed_Products::get_selected_product_ids() );
 
-		if ( ! get_post( $product_id ) ) {
-			return new WP_REST_Response( [ 'error' => 'Product not found' ], 404 );
+		return rest_ensure_response( [
+			'ids'       => $ids,
+			'inFeedIds' => array_values( array_filter( $ids, function ( $id ) use ( $in_feed ) {
+				return isset( $in_feed[ $id ] );
+			} ) ),
+		] );
+	}
+
+	public function rest_save_feed_selection( WP_REST_Request $request ): WP_REST_Response {
+		$remove = self::clean_ids( $request->get_param( 'remove' ) );
+		$add    = array_values( array_diff( self::clean_ids( $request->get_param( 'add' ) ), $remove ) );
+
+		// Only products enter the feed.
+		if ( $add ) {
+			$add = array_map( 'intval', get_posts( [
+				'post_type'      => 'product',
+				'post_status'    => 'any',
+				'post__in'       => $add,
+				'fields'         => 'ids',
+				'posts_per_page' => -1,
+				'orderby'        => 'none',
+				'no_found_rows'  => true,
+			] ) );
 		}
 
-		$success = MDFCFORWC_Feed_Products::add_product( $product_id );
+		$removed = MDFCFORWC_Feed_Products::remove_products( $remove );
+		$added   = MDFCFORWC_Feed_Products::add_products( $add );
+		$success = $removed && $added;
+
 		return new WP_REST_Response(
 			[ 'success' => $success, 'inFeedCount' => MDFCFORWC_Feed_Products::get_count() ],
 			$success ? 200 : 500
 		);
 	}
 
-	public function rest_remove_feed_product( WP_REST_Request $request ): WP_REST_Response {
-		$product_id = (int) $request->get_param( 'productId' );
-		$success    = MDFCFORWC_Feed_Products::remove_product( $product_id );
-		return new WP_REST_Response(
-			[ 'success' => $success, 'inFeedCount' => MDFCFORWC_Feed_Products::get_count() ],
-			$success ? 200 : 500
-		);
+	/**
+	 * Positive, unique integer ids from a REST array parameter.
+	 *
+	 * @param mixed $ids Raw parameter.
+	 * @return int[]
+	 */
+	private static function clean_ids( $ids ): array {
+		return array_values( array_unique( array_filter( array_map( 'absint', (array) $ids ) ) ) );
 	}
 
 	// ── REST Callbacks ──────────────────────────────────────────────────────────
@@ -1042,21 +1091,27 @@ class MDFCFORWC_Admin {
 		// product_type tax_query restricted to types registered in wc_get_product_types(),
 		// which silently excludes composite products and other third-party types.
 		//
-		// Fetch all matching products (posts_per_page = -1) and paginate in PHP AFTER
-		// eligibility filtering. Additional filters (price <= 0, variable products with
-		// no purchasable variants) run in the loop below and cannot be expressed in the
-		// query, so paginating at the SQL level would show fewer than per_page rows and
-		// report an inflated total.
+		// Pages are cut in SQL, so only the products shown are loaded. Every candidate of
+		// the feed is listed (the selected products, or the tagged ones), and those the feed
+		// leaves out say why (MDFCFORWC_Feed::exclusion_reason()) instead of being hidden:
+		// hiding them meant loading every product and its variations at each page view,
+		// which took seconds and hundreds of MB past a few thousand products.
 		$wp_args = [
 			'post_type'      => 'product',
-			'post_status'    => 'publish',
-			'posts_per_page' => -1,
+			'post_status'    => 'any',
+			'posts_per_page' => $per_page,
+			'paged'          => $page,
+			'fields'         => 'ids',
 			'orderby'        => $order_args['orderby'],
 			'order'          => $order_args['order'],
 		];
 
+		if ( isset( $order_args['meta_key'] ) ) {
+			$wp_args['meta_key'] = $order_args['meta_key'];
+		}
+
 		if ( 'SERVERLIST' === $mode ) {
-			// SERVERLIST mode: show only products explicitly selected for the feed.
+			// SERVERLIST mode: the products explicitly selected for the feed.
 			$feed_ids = MDFCFORWC_Feed_Products::get_selected_product_ids();
 			if ( empty( $feed_ids ) ) {
 				return rest_ensure_response( [
@@ -1071,7 +1126,7 @@ class MDFCFORWC_Admin {
 			}
 			$wp_args['post__in'] = $feed_ids;
 		} else {
-			// TAG mode: products with the 'marques-de-france' tag, in-stock, non-virtual.
+			// TAG mode: the products with the 'marques-de-france' tag.
 			$wp_args['tax_query'] = [
 				[
 					'taxonomy' => 'product_tag',
@@ -1079,111 +1134,52 @@ class MDFCFORWC_Admin {
 					'terms'    => 'marques-de-france',
 				],
 			];
-			$wp_args['meta_query'] = [
-				'relation' => 'AND',
-				[
-					'key'     => '_virtual',
-					'value'   => 'yes',
-					'compare' => '!=',
-				],
-				[
-					'key'   => '_stock_status',
-					'value' => 'instock',
-				],
-			];
 		}
 
-		if ( isset( $order_args['meta_key'] ) ) {
-			$wp_args['meta_key'] = $order_args['meta_key'];
-		}
+		$wp_query = $this->query_products( $wp_args, (string) $search );
+		$items    = [];
 
-		if ( $search ) {
-			$wp_args['s']              = $search;
-			$this->product_search_term = $search;
-			add_filter( 'posts_search', [ $this, 'extend_product_search_with_sku' ], 10, 2 );
-		}
-
-		$wp_query = new WP_Query( $wp_args );
-
-		if ( $search ) {
-			remove_filter( 'posts_search', [ $this, 'extend_product_search_with_sku' ], 10 );
-			$this->product_search_term = '';
-		}
-
-		$raw_items = [];
-
-		foreach ( $wp_query->posts as $post ) {
-			$product = wc_get_product( $post->ID );
+		foreach ( $wp_query->posts as $product_id ) {
+			$product = wc_get_product( $product_id );
 
 			if ( ! $product ) {
 				continue;
 			}
 
-			if ( $product->is_virtual() ) {
-				continue;
-			}
-
-			if ( ! $product->is_in_stock() ) {
-				continue;
-			}
-
-			$price = (float) $product->get_price();
-			if ( $price <= 0 ) {
-				continue;
-			}
+			$sent_variations = [];
+			$reason          = MDFCFORWC_Feed::exclusion_reason( $product, $sent_variations );
 
 			$image_id  = $product->get_image_id();
 			$image_src = $image_id ? wp_get_attachment_image_src( $image_id, 'thumbnail' ) : false;
 			$image     = $image_src ? $image_src[0] : wc_placeholder_img_src();
 
-			$total_variants     = 0;
-			$available_variants = 0;
-
-			if ( $product->is_type( 'variable' ) ) {
-				$variation_ids  = $product->get_children();
-				$total_variants = count( $variation_ids );
-				foreach ( $variation_ids as $vid ) {
-					$v = wc_get_product( $vid );
-					if ( $v && $v->is_in_stock() && $v->is_purchasable() ) {
-						$available_variants++;
-					}
-				}
-
-				if ( 0 === $available_variants ) {
-					continue;
-				}
-			}
-
-			$brand = $this->get_product_brand( $product->get_id() );
-
-			$raw_items[] = [
-				'id'                 => $product->get_id(),
-				'name'               => $product->get_name(),
-				'image'              => $image,
-				'price'              => $price,
-				'price_html'         => $product->get_price_html(),
-				'currency'           => get_woocommerce_currency(),
-				'brand'              => $brand,
-				'status'             => get_post_status( $product->get_id() ),
-				'availability'       => $product->is_in_stock() ? 'in stock' : 'out of stock',
-				'has_mdf_tag'        => 'SERVERLIST' === $mode
-				? has_term( 'marques-de-france', 'product_tag', $product->get_id() )
-				: true,
-				'type'               => $product->get_type(),
-				'total_variants'     => $total_variants,
-				'available_variants' => $available_variants,
-				'edit_url'           => get_edit_post_link( $product->get_id(), 'raw' ),
+			$items[] = [
+				'id'             => $product->get_id(),
+				'name'           => $product->get_name(),
+				'image'          => $image,
+				'price'          => (float) $product->get_price(),
+				'price_html'     => $product->get_price_html(),
+				'currency'       => get_woocommerce_currency(),
+				'brand'          => $this->get_product_brand( $product->get_id() ),
+				'status'         => $product->get_status(),
+				'availability'   => $product->is_in_stock() ? 'in stock' : 'out of stock',
+				'has_mdf_tag'    => 'SERVERLIST' === $mode
+					? has_term( 'marques-de-france', 'product_tag', $product->get_id() )
+					: true,
+				'type'           => $product->get_type(),
+				'total_variants' => $product->is_type( 'variable' ) ? count( $product->get_children() ) : 0,
+				'sent_variants'  => count( $sent_variations ),
+				// Whether the feed sends the product, and why not (MDFCFORWC_Feed::exclusion_reason()).
+				'sent'           => '' === $reason,
+				'not_sent_reason' => $reason,
+				'edit_url'       => get_edit_post_link( $product->get_id(), 'raw' ),
 			];
 		}
 
-		$total       = count( $raw_items );
-		$total_pages = max( 1, (int) ceil( $total / $per_page ) );
-		$items       = array_slice( $raw_items, ( $page - 1 ) * $per_page, $per_page );
-
 		$response = [
 			'products'    => $items,
-			'total'       => $total,
-			'total_pages' => $total_pages,
+			'total'       => (int) $wp_query->found_posts,
+			'total_pages' => max( 1, (int) $wp_query->max_num_pages ),
 			'page'        => $page,
 			'per_page'    => $per_page,
 			'currency'    => get_woocommerce_currency(),
@@ -1197,8 +1193,12 @@ class MDFCFORWC_Admin {
 	}
 
 	/**
-	 * Extends the WP_Query posts_search clause to also match products by SKU (_sku meta).
-	 * Hooked temporarily during rest_products() only — never active outside that context.
+	 * Extends the WP_Query posts_search clause to also match products by SKU.
+	 * Hooked temporarily during query_products() only — never active outside that context.
+	 *
+	 * Reads WooCommerce's product lookup table, as WooCommerce's own product search does:
+	 * one indexed row per product instead of the whole postmeta table (760 ms → 44 ms on a
+	 * site with 10 million postmeta rows).
 	 *
 	 * @param string   $search  The current SQL search clause (e.g. " AND ((post_title LIKE '%x%')…))").
 	 * @param WP_Query $query   The current WP_Query instance.
@@ -1212,7 +1212,7 @@ class MDFCFORWC_Admin {
 		}
 
 		$sku_sql = $wpdb->prepare(
-			"{$wpdb->posts}.ID IN (SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_sku' AND meta_value LIKE %s)",
+			"{$wpdb->posts}.ID IN (SELECT product_id FROM {$wpdb->wc_product_meta_lookup} WHERE sku LIKE %s)",
 			'%' . $wpdb->esc_like( $this->product_search_term ) . '%'
 		);
 

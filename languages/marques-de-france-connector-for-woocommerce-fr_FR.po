@@ -599,12 +599,8 @@ msgstr ""
 "Sélectionnez uniquement les produits fabriqués en France. Ce sont les "
 "produits qui apparaîtront dans le guide Marques de France."
 
-msgid ""
-"Out-of-stock, inactive, or products missing a price, image, or brand are "
-"automatically excluded from the feed."
-msgstr ""
-"Les produits en rupture de stock, inactifs ou sans prix, image ou marque "
-"sont automatiquement exclus du flux."
+msgid "Unpublished, virtual, out-of-stock products and products without a price are not sent: the Sending column gives the reason for each product."
+msgstr "Les produits non publiés, virtuels, en rupture de stock ou sans prix ne sont pas envoyés : la colonne « Envoi » indique la raison pour chaque produit."
 
 msgid "Product"
 msgstr "Produit"
@@ -653,3 +649,115 @@ msgstr "Le code d’accès sécurisé ne peut pas être vide."
 
 msgid "Commission"
 msgstr "Commission"
+
+#: src/admin/pages/Sales.js
+msgctxt "sale status"
+msgid "Confirmed"
+msgstr "Confirmée"
+
+#: src/admin/pages/Sales.js
+msgctxt "sale status"
+msgid "Cancelled"
+msgstr "Annulée"
+
+#: src/admin/pages/Sales.js
+msgctxt "sale status"
+msgid "Refunded"
+msgstr "Remboursée"
+
+#: src/admin/App.js src/admin/pages/Feed.js
+msgid "Your changes are not saved. Leave without saving?"
+msgstr "Vos modifications ne sont pas enregistrées. Quitter sans enregistrer ?"
+
+#: src/admin/pages/Feed.js
+msgid "Unable to load the products. Please try again."
+msgstr "Impossible de charger les produits. Veuillez réessayer."
+
+#: src/admin/pages/Feed.js
+msgid "The selection could not be saved. Check your connection and try again."
+msgstr "La sélection n’a pas pu être enregistrée. Vérifiez votre connexion et réessayez."
+
+#: src/admin/pages/Feed.js
+msgid "All %d products are selected."
+msgstr "Les %d produits sont sélectionnés."
+
+#: src/admin/pages/Feed.js
+msgid "Unselect all %d products"
+msgstr "Désélectionner les %d produits"
+
+#: src/admin/pages/Feed.js
+msgid "Select all %d products"
+msgstr "Sélectionner les %d produits"
+
+#: src/admin/pages/Feed.js
+msgid "Select all products on this page"
+msgstr "Sélectionner tous les produits de cette page"
+
+#: src/admin/pages/Feed.js
+msgid "Discard changes"
+msgstr "Annuler les modifications"
+
+#: src/admin/pages/Feed.js
+msgid "Saving…"
+msgstr "Enregistrement…"
+
+#: src/admin/pages/Feed.js
+msgid "Selection saved: %d product in the feed."
+msgid_plural "Selection saved: %d products in the feed."
+msgstr[0] "Sélection enregistrée : %d produit dans le flux."
+msgstr[1] "Sélection enregistrée : %d produits dans le flux."
+
+#: src/admin/pages/Feed.js
+msgid "The %d product on this page is selected."
+msgid_plural "All %d products on this page are selected."
+msgstr[0] "Le produit de cette page est sélectionné."
+msgstr[1] "Les %d produits de cette page sont sélectionnés."
+
+#: src/admin/pages/Feed.js
+msgid "%d unsaved change"
+msgid_plural "%d unsaved changes"
+msgstr[0] "%d modification non enregistrée"
+msgstr[1] "%d modifications non enregistrées"
+
+#: src/admin/pages/Feed.js
+msgid "Not published"
+msgstr "Non publié"
+
+#: src/admin/pages/Feed.js
+msgid "Virtual product"
+msgstr "Produit virtuel"
+
+#: src/admin/pages/Feed.js
+msgid "No price"
+msgstr "Sans prix"
+
+#: src/admin/pages/Feed.js
+msgid "No variation available"
+msgstr "Aucune variante disponible"
+
+#: src/admin/pages/Feed.js
+msgctxt "feed column"
+msgid "Sending"
+msgstr "Envoi"
+
+#: src/admin/pages/Feed.js
+msgctxt "product feed"
+msgid "Sent"
+msgstr "Envoyé"
+
+#: src/admin/pages/Feed.js
+msgctxt "product feed"
+msgid "Not sent"
+msgstr "Non envoyé"
+
+#: src/admin/pages/Feed.js
+msgid "%d product selected"
+msgid_plural "%d products selected"
+msgstr[0] "%d produit sélectionné"
+msgstr[1] "%d produits sélectionnés"
+
+#: src/admin/pages/Feed.js
+msgid "%1$d of %2$d variation sent"
+msgid_plural "%1$d of %2$d variations sent"
+msgstr[0] "%1$d variante sur %2$d envoyée"
+msgstr[1] "%1$d variantes sur %2$d envoyées"
